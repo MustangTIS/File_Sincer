@@ -1,3 +1,6 @@
+リリース案内セクションを追加した `README.md` の全文をまとめました。GitHub リポジトリの `[https://github.com/MustangTIS/File_Sincer/releases](https://github.com/MustangTIS/File_Sincer/releases)`（および `v1.0.0` タグURL）にそのまま繋がる形で入れてあります。
+
+```markdown
 <p align="center">
   <img src="Assets/File_Sincer.png" alt="File_Sincer Icon" width="128">
 </p>
@@ -7,6 +10,13 @@
 指定したフォルダやファイルをシンプルかつ安全に同期・バックアップするための Windows 向け GUI ツールです。
 
 ![File_Sincer ScreenShot](Assets/ScreenShot1.jpg)
+
+## ダウンロード・リリース
+
+最新版や配布パッケージ（`file_sincer-v1.0.zip` など）は GitHub Releases から取得できます[cite: 2]。
+
+- **Releases 一覧:** https://github.com/MustangTIS/File_Sincer/releases[cite: 2]
+- **v1.0.0 リリース:** https://github.com/MustangTIS/File_Sincer/releases/tag/v1.0.0[cite: 2]
 
 ## 動作環境・種別
 
@@ -66,3 +76,9 @@ File_Sincer/
 * **作者:** Mustang_TIS
 * **Webサイト:** https://mustangtis.wjg.jp/
 * **Copyright:** Copyright (c) 2026 Mustang_TIS (mustangtis.wjg.jp). All rights reserved.
+
+```
+
+タグ名やリポジトリ名が `File_Sincer` / `v1.0.0` で合っていれば、そのまま配置して反映できます[cite: 2, 3]。
+
+```
