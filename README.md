@@ -10,10 +10,9 @@
 
 ## ダウンロード・リリース
 
-最新版や配布パッケージ（`file_sincer-v1.0.zip` など）は GitHub Releases から取得できます[cite: 2]。
+最新版や配布パッケージ（`file_sincer-v1.0.zip` など）は GitHub Releases から取得できます。
 
-- **Releases 一覧:** https://github.com/MustangTIS/File_Sincer/releases[cite: 2]
-- **v1.0.0 リリース:** https://github.com/MustangTIS/File_Sincer/releases/tag/v1.0.0[cite: 2]
+- **Releases 一覧:** https://github.com/MustangTIS/File_Sincer/releases
 
 ## 動作環境・種別
 
