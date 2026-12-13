@@ -1,6 +1,3 @@
-リリース案内セクションを追加した `README.md` の全文をまとめました。GitHub リポジトリの `[https://github.com/MustangTIS/File_Sincer/releases](https://github.com/MustangTIS/File_Sincer/releases)`（および `v1.0.0` タグURL）にそのまま繋がる形で入れてあります。
-
-```markdown
 <p align="center">
   <img src="Assets/File_Sincer.png" alt="File_Sincer Icon" width="128">
 </p>
@@ -76,9 +73,3 @@ File_Sincer/
 * **作者:** Mustang_TIS
 * **Webサイト:** https://mustangtis.wjg.jp/
 * **Copyright:** Copyright (c) 2026 Mustang_TIS (mustangtis.wjg.jp). All rights reserved.
-
-```
-
-タグ名やリポジトリ名が `File_Sincer` / `v1.0.0` で合っていれば、そのまま配置して反映できます[cite: 2, 3]。
-
-```
