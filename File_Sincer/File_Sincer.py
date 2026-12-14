@@ -12,7 +12,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
 
 APP_TITLE = "File_Sincer"
-APP_VERSION = "v1.0.0"
+APP_VERSION = "v1.1.0"
 
 DEFAULT_SCHEDULE = {
     "sched_type": "interval",
@@ -22,6 +22,8 @@ DEFAULT_SCHEDULE = {
     "sched_weekday": "土",
     "sched_day": 29,
     "sched_clamp_eom": True,
+    "persist_auto_run": False,
+    "saved_auto_enabled": False,
 }
 
 WEEKDAYS_JP = ["月", "火", "水", "木", "金", "土", "日"]
@@ -277,7 +279,9 @@ class FileSincerApp(tk.Tk):
         self.jobs: list[dict] = []
         self.is_running = False
         self.stop_requested = False
-        self.auto_enabled = tk.BooleanVar(value=False)  # 起動時は常にOFF（誤作動防止）
+        self.auto_enabled = tk.BooleanVar(value=False)
+        self.persist_auto_run = tk.BooleanVar(value=DEFAULT_SCHEDULE["persist_auto_run"])
+        self._saved_auto_enabled = DEFAULT_SCHEDULE["saved_auto_enabled"]
         self.next_run_at: datetime | None = None
 
         self.sched_type = tk.StringVar(value=DEFAULT_SCHEDULE["sched_type"])
@@ -294,6 +298,11 @@ class FileSincerApp(tk.Tk):
         self._refresh_job_tree()
         self._on_sched_type_changed(save=False)
         self._append_log(f"{APP_TITLE} {APP_VERSION} を起動しました。設定ファイル: {JOBS_FILE}")
+
+        if self.persist_auto_run.get() and self._saved_auto_enabled:
+            self.auto_enabled.set(True)
+            self._schedule_next_run(from_now=datetime.now())
+            self._append_log("前回設定を引き継ぎ、自動更新を有効にしました。")
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(1000, self._tick_timer)
@@ -334,6 +343,8 @@ class FileSincerApp(tk.Tk):
             pass
 
         d["sched_clamp_eom"] = bool(raw.get("sched_clamp_eom", d["sched_clamp_eom"]))
+        d["persist_auto_run"] = bool(raw.get("persist_auto_run", d["persist_auto_run"]))
+        d["saved_auto_enabled"] = bool(raw.get("saved_auto_enabled", d["saved_auto_enabled"]))
         return d
 
     def _apply_schedule_to_vars(self, sched: dict):
@@ -345,6 +356,8 @@ class FileSincerApp(tk.Tk):
         self.sched_weekday.set(s["sched_weekday"])
         self.sched_day.set(s["sched_day"])
         self.sched_clamp_eom.set(s["sched_clamp_eom"])
+        self.persist_auto_run.set(s["persist_auto_run"])
+        self._saved_auto_enabled = s["saved_auto_enabled"]
 
     def _collect_schedule_dict(self) -> dict:
         try:
@@ -365,6 +378,9 @@ class FileSincerApp(tk.Tk):
         if parse_hhmm(stime) is None:
             stime = DEFAULT_SCHEDULE["sched_time"]
 
+        persist = bool(self.persist_auto_run.get())
+        saved_enabled = bool(self.auto_enabled.get()) if persist else False
+
         return {
             "sched_type": self.sched_type.get() if self.sched_type.get() in ("interval", "daily", "weekly", "monthly") else "interval",
             "interval_val": ival,
@@ -373,6 +389,8 @@ class FileSincerApp(tk.Tk):
             "sched_weekday": self.sched_weekday.get() if self.sched_weekday.get() in WEEKDAYS_JP else "土",
             "sched_day": sday,
             "sched_clamp_eom": bool(self.sched_clamp_eom.get()),
+            "persist_auto_run": persist,
+            "saved_auto_enabled": saved_enabled,
         }
 
     def _load_config(self):
@@ -436,6 +454,13 @@ class FileSincerApp(tk.Tk):
             text="自動更新を有効にする",
             variable=self.auto_enabled,
             command=self._on_auto_toggled,
+        ).pack(side="left", padx=(0, 10))
+
+        ttk.Checkbutton(
+            row1,
+            text="次回起動以降も自動更新を維持する",
+            variable=self.persist_auto_run,
+            command=self._on_persist_toggled,
         ).pack(side="left", padx=(0, 16))
 
         ttk.Radiobutton(row1, text="間隔", variable=self.sched_type, value="interval", command=self._on_sched_type_changed).pack(side="left")
@@ -577,6 +602,15 @@ class FileSincerApp(tk.Tk):
         if self.auto_enabled.get():
             self._schedule_next_run(from_now=datetime.now())
 
+    def _on_persist_toggled(self):
+        if self.persist_auto_run.get():
+            self._saved_auto_enabled = bool(self.auto_enabled.get())
+            self._append_log("次回起動以降も自動更新を維持する設定を有効にしました。")
+        else:
+            self._saved_auto_enabled = False
+            self._append_log("次回起動以降も自動更新を維持する設定を無効にしました。")
+        self._save_config()
+
     def _on_auto_toggled(self):
         if self.auto_enabled.get():
             if not any(j.get("auto_run") for j in self.jobs):
@@ -587,6 +621,10 @@ class FileSincerApp(tk.Tk):
             self.next_run_at = None
             self.lbl_next_run.configure(text="次回実行: --")
             self._append_log("自動更新を停止しました。")
+
+        if self.persist_auto_run.get():
+            self._saved_auto_enabled = bool(self.auto_enabled.get())
+            self._save_config()
 
     def _compute_next_run(self, now: datetime) -> datetime | None:
         stype = self.sched_type.get()
