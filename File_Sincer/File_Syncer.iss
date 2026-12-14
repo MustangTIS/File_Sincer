@@ -2,7 +2,7 @@
 ; ビルド前に File_Sincer フォルダ内の File_Sincer.exe / ReadMe.txt / File_Sincer.ico を確認してください
 
 #define MyAppName "File_Sincer"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Mustang_TIS"
 #define MyAppURL "https://mustangtis.wjg.jp/"
 #define MyAppExeName "File_Sincer.exe"
