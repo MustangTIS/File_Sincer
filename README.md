@@ -4,7 +4,7 @@
 
 # File_Sincer
 
-**File_Sincer（ファイルシンカー）**は、指定したフォルダやファイルをシンプルかつ安全に同期・バックアップするための Windows 向け GUI ツールです。  
+**File_Sincer（ファイルシンカー）** は、指定したフォルダやファイルをシンプルかつ安全に同期・バックアップするための Windows 向け GUI ツールです。  
 名称は「**Sync**（同期）」と「**Sinker**（鋭く動く変化球／確実に引き込んで定着させる重り）」を掛け合わせた造語となっています。
 
 ![File_Sincer ScreenShot](Assets/ScreenShot1.jpg)
