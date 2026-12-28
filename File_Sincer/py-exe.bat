@@ -6,7 +6,7 @@ echo ==================================================
 echo File_Sincer EXE ビルドを開始します...
 echo ==================================================
 
-pyinstaller --noconsole --onefile --icon=File_Sincer.ico File_Sincer.py
+pyinstaller --noconsole --onefile --hidden-import=pystray._win32 --icon=File_Sincer.ico File_Sincer.py
 
 echo.
 echo ==================================================

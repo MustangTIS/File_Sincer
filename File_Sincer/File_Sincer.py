@@ -1,7 +1,6 @@
 import os
 import sys
 import json
-import time
 import shutil
 import hashlib
 import calendar
@@ -11,8 +10,11 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
 
+import pystray
+from PIL import Image, ImageDraw
+
 APP_TITLE = "File_Sincer"
-APP_VERSION = "v1.1.0"
+APP_VERSION = "v1.2.0"
 
 DEFAULT_SCHEDULE = {
     "sched_type": "interval",
@@ -29,9 +31,13 @@ DEFAULT_SCHEDULE = {
 WEEKDAYS_JP = ["月", "火", "水", "木", "金", "土", "日"]
 
 
+def is_frozen_exe() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
 def get_app_base_dir() -> Path:
     """実行ファイル（.exe）またはスクリプト（.py）の配置ディレクトリを返す。"""
-    if getattr(sys, "frozen", False):
+    if is_frozen_exe():
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
 
@@ -40,6 +46,33 @@ BASE_DIR = get_app_base_dir()
 JOBS_FILE = BASE_DIR / "file_sincer_jobs.json"
 LOG_DIR = BASE_DIR / "logs"
 ICON_FILE = BASE_DIR / "File_Sincer.ico"
+
+
+def resolve_icon_file() -> Path | None:
+    candidates = [ICON_FILE]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "File_Sincer.ico")
+    for p in candidates:
+        if p.exists():
+            return p
+    return None
+
+
+def load_tray_icon_image() -> Image.Image:
+    icon_path = resolve_icon_file()
+    if icon_path is not None:
+        try:
+            return Image.open(icon_path).convert("RGBA")
+        except Exception:
+            pass
+
+    img = Image.new("RGBA", (64, 64), (30, 58, 95, 255))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle((8, 8, 56, 56), radius=10, fill=(59, 130, 246, 255))
+    draw.rectangle((18, 22, 46, 28), fill=(255, 255, 255, 255))
+    draw.rectangle((18, 34, 38, 40), fill=(224, 242, 254, 255))
+    return img
 
 
 def attach_entry_context_menu(widget: tk.Widget):
@@ -81,6 +114,20 @@ def calc_file_md5(file_path: Path, chunk_size: int = 1024 * 1024) -> str:
                 break
             h.update(chunk)
     return h.hexdigest()
+
+
+def classify_os_error_reason(exc: BaseException) -> str:
+    winerr = getattr(exc, "winerror", None)
+    err = getattr(exc, "errno", None)
+    if winerr == 112 or err == 28:
+        return "容量不足"
+    if isinstance(exc, PermissionError) or winerr == 5 or err in (13, 1):
+        return "アクセス権"
+    if winerr in (32, 33) or err in (16, 11):
+        return "他プロセス使用中"
+    if isinstance(exc, FileNotFoundError) or winerr in (2, 3, 267):
+        return "対象なし/パス"
+    return "その他"
 
 
 class JobDialog(tk.Toplevel):
@@ -267,18 +314,23 @@ class FileSincerApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"{APP_TITLE} {APP_VERSION}")
-        self.geometry("1060x680")
-        self.minsize(900, 540)
+        self.geometry("1120x680")
+        self.minsize(960, 540)
 
-        if ICON_FILE.exists():
-            try:
-                self.iconbitmap(str(ICON_FILE))
-            except Exception:
-                pass
+        self._tk_icon = None
+        self._apply_window_icon()
 
         self.jobs: list[dict] = []
         self.is_running = False
         self.stop_requested = False
+        self.active_job_index: int | None = None
+        self._exiting = False
+
+        self.tray_icon: pystray.Icon | None = None
+        self.tray_enabled = False
+        if sys.platform == "win32" and is_frozen_exe():
+            self._init_tray()
+
         self.auto_enabled = tk.BooleanVar(value=False)
         self.persist_auto_run = tk.BooleanVar(value=DEFAULT_SCHEDULE["persist_auto_run"])
         self._saved_auto_enabled = DEFAULT_SCHEDULE["saved_auto_enabled"]
@@ -298,6 +350,8 @@ class FileSincerApp(tk.Tk):
         self._refresh_job_tree()
         self._on_sched_type_changed(save=False)
         self._append_log(f"{APP_TITLE} {APP_VERSION} を起動しました。設定ファイル: {JOBS_FILE}")
+        if self.tray_enabled:
+            self._append_log("EXEモードのため、×ボタンでタスクトレイへ格納します。")
 
         if self.persist_auto_run.get() and self._saved_auto_enabled:
             self.auto_enabled.set(True)
@@ -306,6 +360,57 @@ class FileSincerApp(tk.Tk):
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(1000, self._tick_timer)
+
+    def _apply_window_icon(self):
+        icon_path = resolve_icon_file()
+        if icon_path is not None and icon_path.suffix.lower() == ".ico":
+            try:
+                self.iconbitmap(default=str(icon_path))
+                return
+            except Exception:
+                pass
+        try:
+            from PIL import ImageTk
+            self._tk_icon = ImageTk.PhotoImage(load_tray_icon_image())
+            self.iconphoto(True, self._tk_icon)
+        except Exception:
+            pass
+
+    def _init_tray(self):
+        try:
+            menu = pystray.Menu(
+                pystray.MenuItem("開く", lambda icon, item: self.after(0, self.restore_from_tray), default=True),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(
+                    "全ジョブ",
+                    lambda icon, item: self.after(0, self._run_all_jobs),
+                    enabled=lambda item: not self.is_running,
+                ),
+                pystray.MenuItem(
+                    "自動実行ジョブ",
+                    lambda icon, item: self.after(0, self._run_auto_jobs),
+                    enabled=lambda item: not self.is_running,
+                ),
+                pystray.MenuItem(
+                    "現在の同期を停止",
+                    lambda icon, item: self.after(0, self._request_stop),
+                    enabled=lambda item: self.is_running,
+                ),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("終了", lambda icon, item: self.after(0, self.exit_from_tray)),
+            )
+            self.tray_icon = pystray.Icon(
+                APP_TITLE,
+                load_tray_icon_image(),
+                f"{APP_TITLE} {APP_VERSION}",
+                menu,
+            )
+            threading.Thread(target=self.tray_icon.run, daemon=True).start()
+            self.tray_enabled = True
+        except Exception as e:
+            self.tray_icon = None
+            self.tray_enabled = False
+            self._append_log(f"[警告] タスクトレイ初期化に失敗しました: {e}")
 
     def _sanitize_schedule(self, raw: dict | None) -> dict:
         d = dict(DEFAULT_SCHEDULE)
@@ -512,8 +617,9 @@ class FileSincerApp(tk.Tk):
         tree_frame = ttk.Frame(self, padding=(10, 4, 10, 4))
         tree_frame.pack(fill="both", expand=True)
 
-        columns = ("name", "kind", "src", "dst", "mode", "md5", "auto", "test")
+        columns = ("state", "name", "kind", "src", "dst", "mode", "md5", "auto", "test")
         self.tree = ttk.Treeview(tree_frame, columns=columns, show="headings", height=9)
+        self.tree.heading("state", text="状態")
         self.tree.heading("name", text="ジョブ名")
         self.tree.heading("kind", text="種別")
         self.tree.heading("src", text="同期元")
@@ -523,6 +629,7 @@ class FileSincerApp(tk.Tk):
         self.tree.heading("auto", text="自動対象")
         self.tree.heading("test", text="テスト実行")
 
+        self.tree.column("state", width=70, anchor="center")
         self.tree.column("name", width=140, anchor="w")
         self.tree.column("kind", width=75, anchor="center")
         self.tree.column("src", width=205, anchor="w")
@@ -561,6 +668,11 @@ class FileSincerApp(tk.Tk):
         ttk.Button(status_bar, text="ログフォルダを開く", command=self._open_log_dir).pack(side="right")
         self.btn_delete_logs = ttk.Button(status_bar, text="ログファイルを削除", command=self._delete_log_files)
         self.btn_delete_logs.pack(side="right", padx=(0, 6))
+
+    def _format_job_state(self, job: dict, idx: int) -> str:
+        if self.is_running and self.active_job_index == idx:
+            return "実行中"
+        return "待機" if job.get("auto_run") else "停止"
 
     def _on_tree_right_click(self, event):
         row_id = self.tree.identify_row(event.y)
@@ -698,17 +810,20 @@ class FileSincerApp(tk.Tk):
         if self.auto_enabled.get() and not self.is_running and self.next_run_at is not None:
             now = datetime.now()
             if now >= self.next_run_at:
-                target_jobs = [j for j in self.jobs if j.get("auto_run")]
+                target_items = [(i, j) for i, j in enumerate(self.jobs) if j.get("auto_run")]
                 self._schedule_next_run(from_now=now)
-                if target_jobs:
-                    self._start_worker(target_jobs, trigger="自動更新")
+                if target_items:
+                    self._start_worker(target_items, trigger="自動更新")
 
-        self.after(1000, self._tick_timer)
+        if not self._exiting:
+            self.after(1000, self._tick_timer)
 
     def _refresh_job_tree(self):
+        sel = self.tree.selection()
         for item in self.tree.get_children():
             self.tree.delete(item)
         for idx, job in enumerate(self.jobs):
+            state_text = self._format_job_state(job, idx)
             is_file = (job.get("target_kind") == "file")
             kind_text = "ファイル" if is_file else "フォルダ"
             mode_text = "追加・更新" if (is_file or job.get("mode") != "mirror") else "ミラー"
@@ -716,6 +831,7 @@ class FileSincerApp(tk.Tk):
             auto_text = "○" if job.get("auto_run") else "-"
             test_text = "ON" if job.get("dry_run") else "OFF"
             self.tree.insert("", "end", iid=str(idx), values=(
+                state_text,
                 job.get("name", ""),
                 kind_text,
                 job.get("src", ""),
@@ -725,6 +841,9 @@ class FileSincerApp(tk.Tk):
                 auto_text,
                 test_text,
             ))
+        valid_sel = [s for s in sel if self.tree.exists(s)]
+        if valid_sel:
+            self.tree.selection_set(valid_sel)
 
     def _get_selected_index(self) -> int | None:
         sel = self.tree.selection()
@@ -785,37 +904,47 @@ class FileSincerApp(tk.Tk):
         if idx is None or not (0 <= idx < len(self.jobs)):
             messagebox.showinfo("選択なし", "実行するジョブを選択してください。")
             return
-        self._start_worker([self.jobs[idx]], trigger="手動実行(選択)")
+        self._start_worker([(idx, self.jobs[idx])], trigger="手動実行(選択)")
 
     def _run_auto_jobs(self):
-        auto_jobs = [j for j in self.jobs if j.get("auto_run")]
-        if not auto_jobs:
+        auto_items = [(i, j) for i, j in enumerate(self.jobs) if j.get("auto_run")]
+        if not auto_items:
             messagebox.showinfo("自動実行ジョブなし", "「自動更新の対象に含める」がオンのジョブがありません。")
             return
-        self._start_worker(auto_jobs, trigger="手動実行(自動対象)")
+        self._start_worker(auto_items, trigger="手動実行(自動対象)")
 
     def _run_all_jobs(self):
         if not self.jobs:
             messagebox.showinfo("ジョブなし", "実行できるジョブがありません。")
             return
-        self._start_worker(list(self.jobs), trigger="手動実行(全件)")
+        self._start_worker(list(enumerate(self.jobs)), trigger="手動実行(全件)")
 
     def _request_stop(self):
         if self.is_running:
             self.stop_requested = True
             self._emit_detail_log("停止要求を受け付けました。現在の処理後に停止します...")
 
-    def _start_worker(self, jobs_to_run: list[dict], trigger: str):
+    def _update_tray_menu(self):
+        if self.tray_icon is not None:
+            try:
+                self.tray_icon.update_menu()
+            except Exception:
+                pass
+
+    def _start_worker(self, job_items: list[tuple[int, dict]], trigger: str):
         if self.is_running:
             self._append_log("別の同期処理が実行中のためスキップしました。")
             return
 
         self.is_running = True
         self.stop_requested = False
+        self.active_job_index = None
         self._set_controls_running(True)
+        self._refresh_job_tree()
+        self._update_tray_menu()
         self.lbl_status.configure(text=f"実行中 ({trigger})...")
 
-        th = threading.Thread(target=self._worker_loop, args=(jobs_to_run, trigger), daemon=True)
+        th = threading.Thread(target=self._worker_loop, args=(job_items, trigger), daemon=True)
         th.start()
 
     def _set_controls_running(self, running: bool):
@@ -829,9 +958,14 @@ class FileSincerApp(tk.Tk):
     def _emit_detail_log(self, line: str, file_lines: list[str] | None = None):
         if file_lines is not None:
             file_lines.append(line)
-        self.after(0, self._append_log, line)
+        if not self._exiting:
+            self.after(0, self._append_log, line)
 
-    def _worker_loop(self, jobs_to_run: list[dict], trigger: str):
+    def _set_active_job_index(self, idx: int | None):
+        self.active_job_index = idx
+        self._refresh_job_tree()
+
+    def _worker_loop(self, job_items: list[tuple[int, dict]], trigger: str):
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         log_path = LOG_DIR / f"sync_{stamp}.log"
         lines: list[str] = []
@@ -842,10 +976,12 @@ class FileSincerApp(tk.Tk):
         )
 
         try:
-            for job in jobs_to_run:
+            for idx, job in job_items:
                 if self.stop_requested:
                     self._emit_detail_log("[停止] ユーザー要求により残りのジョブを中止しました。", lines)
                     break
+                if not self._exiting:
+                    self.after(0, self._set_active_job_index, idx)
                 self._execute_one_job(job, lines)
         finally:
             self._emit_detail_log(
@@ -856,14 +992,19 @@ class FileSincerApp(tk.Tk):
                 with log_path.open("w", encoding="utf-8") as f:
                     f.write("\n".join(lines) + "\n")
             except Exception as e:
-                self.after(0, self._append_log, f"[エラー] ログファイルの書き込みに失敗しました: {e}")
+                if not self._exiting:
+                    self.after(0, self._append_log, f"[エラー] ログファイルの書き込みに失敗しました: {e}")
 
-            self.after(0, self._finish_worker, log_path, len(lines))
+            if not self._exiting:
+                self.after(0, self._finish_worker, log_path, len(lines))
 
     def _finish_worker(self, log_path: Path, line_count: int):
         self.is_running = False
         self.stop_requested = False
+        self.active_job_index = None
         self._set_controls_running(False)
+        self._refresh_job_tree()
+        self._update_tray_menu()
         self.lbl_status.configure(text="待機中")
         self._append_log(f"完了しました（ログ行数: {line_count} / 保存先: {log_path.name}）")
 
@@ -899,7 +1040,7 @@ class FileSincerApp(tk.Tk):
         )
 
         if not src_file.exists() or not src_file.is_file():
-            self._emit_detail_log(f"[エラー] 同期元ファイルが存在しません: {src_file}", file_lines)
+            self._emit_detail_log(f"[エラー][原因:対象なし/パス] 同期元ファイルが存在しません: {src_file}", file_lines)
             self._emit_detail_log(f"[集計] {name}: 新規=0, 更新=0, 削除=0, エラー=1", file_lines)
             return
 
@@ -926,7 +1067,8 @@ class FileSincerApp(tk.Tk):
                     self._emit_detail_log(f"[{action}][{reason}] {src_file} -> {dst_file}", file_lines)
                 except Exception as e:
                     errors += 1
-                    self._emit_detail_log(f"[エラー][{action}失敗] {src_file} -> {dst_file}: {e}", file_lines)
+                    cause = classify_os_error_reason(e)
+                    self._emit_detail_log(f"[エラー][{action}失敗][原因:{cause}] {src_file} -> {dst_file}: {e}", file_lines)
 
         self._emit_detail_log(
             f"[集計] {name}: 新規={created}, 更新={updated}, 削除=0, エラー={errors}",
@@ -956,7 +1098,7 @@ class FileSincerApp(tk.Tk):
         )
 
         if not src_root.exists() or not src_root.is_dir():
-            self._emit_detail_log(f"[エラー] 同期元フォルダが存在しません: {src_root}", file_lines)
+            self._emit_detail_log(f"[エラー][原因:対象なし/パス] 同期元フォルダが存在しません: {src_root}", file_lines)
             self._emit_detail_log(f"[集計] {name}: 新規=0, 更新=0, 削除=0, エラー=1", file_lines)
             return
 
@@ -974,7 +1116,8 @@ class FileSincerApp(tk.Tk):
                     self._emit_detail_log(f"[新規][フォルダ] {dst_root}", file_lines)
                 except Exception as e:
                     errors += 1
-                    self._emit_detail_log(f"[エラー][フォルダ作成失敗] {dst_root}: {e}", file_lines)
+                    cause = classify_os_error_reason(e)
+                    self._emit_detail_log(f"[エラー][フォルダ作成失敗][原因:{cause}] {dst_root}: {e}", file_lines)
                     self._emit_detail_log(
                         f"[集計] {name}: 新規={created}, 更新={updated}, 削除={deleted}, エラー={errors}",
                         file_lines,
@@ -1001,7 +1144,8 @@ class FileSincerApp(tk.Tk):
                             self._emit_detail_log(f"[新規][フォルダ] {d_target}", file_lines)
                         except Exception as e:
                             errors += 1
-                            self._emit_detail_log(f"[エラー][フォルダ作成失敗] {d_target}: {e}", file_lines)
+                            cause = classify_os_error_reason(e)
+                            self._emit_detail_log(f"[エラー][フォルダ作成失敗][原因:{cause}] {d_target}: {e}", file_lines)
 
             for fname in files:
                 if self.stop_requested:
@@ -1030,7 +1174,8 @@ class FileSincerApp(tk.Tk):
                         self._emit_detail_log(f"[{action}][{reason}] {s_file} -> {d_file}", file_lines)
                     except Exception as e:
                         errors += 1
-                        self._emit_detail_log(f"[エラー][{action}失敗] {s_file} -> {d_file}: {e}", file_lines)
+                        cause = classify_os_error_reason(e)
+                        self._emit_detail_log(f"[エラー][{action}失敗][原因:{cause}] {s_file} -> {d_file}: {e}", file_lines)
 
         if delete_missing and not self.stop_requested and dst_root.exists():
             for current_root, dirs, files in os.walk(dst_root, topdown=False):
@@ -1054,7 +1199,8 @@ class FileSincerApp(tk.Tk):
                                 self._emit_detail_log(f"[削除][ファイル] {d_file}", file_lines)
                             except Exception as e:
                                 errors += 1
-                                self._emit_detail_log(f"[エラー][ファイル削除失敗] {d_file}: {e}", file_lines)
+                                cause = classify_os_error_reason(e)
+                                self._emit_detail_log(f"[エラー][ファイル削除失敗][原因:{cause}] {d_file}: {e}", file_lines)
 
                 for dname in dirs:
                     d_dir = cur_path / dname
@@ -1070,7 +1216,8 @@ class FileSincerApp(tk.Tk):
                                 self._emit_detail_log(f"[削除][フォルダ] {d_dir}", file_lines)
                             except Exception as e:
                                 errors += 1
-                                self._emit_detail_log(f"[エラー][フォルダ削除失敗] {d_dir}: {e}", file_lines)
+                                cause = classify_os_error_reason(e)
+                                self._emit_detail_log(f"[エラー][フォルダ削除失敗][原因:{cause}] {d_dir}: {e}", file_lines)
 
         self._emit_detail_log(
             f"[集計] {name}: 新規={created}, 更新={updated}, 削除={deleted}, エラー={errors}",
@@ -1125,8 +1272,33 @@ class FileSincerApp(tk.Tk):
         except Exception as e:
             messagebox.showerror("エラー", f"ログフォルダを開けませんでした:\n{e}")
 
+    def restore_from_tray(self):
+        self.deiconify()
+        self.state("normal")
+        self.lift()
+        self.focus_force()
+
+    def exit_from_tray(self):
+        if self.is_running:
+            self.restore_from_tray()
+            if not messagebox.askyesno("終了確認", "同期処理が実行中です。停止して終了しますか？"):
+                return
+            self.stop_requested = True
+        self._exiting = True
+        self._save_config()
+        if self.tray_icon is not None:
+            try:
+                self.tray_icon.stop()
+            except Exception:
+                pass
+        self.destroy()
+
     def _on_close(self):
         self._save_config()
+        if self.tray_enabled:
+            self.withdraw()
+            return
+        self._exiting = True
         self.destroy()
 
 

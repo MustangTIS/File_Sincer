@@ -2,7 +2,7 @@
 ; ビルド前に File_Sincer フォルダ内の File_Sincer.exe / ReadMe.txt / File_Sincer.ico を確認してください
 
 #define MyAppName "File_Sincer"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "Mustang_TIS"
 #define MyAppURL "https://mustangtis.wjg.jp/"
 #define MyAppExeName "File_Sincer.exe"
@@ -18,7 +18,7 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 DefaultDirName={commonappdata}\{#MyAppPublisher}\{#MyAppName}
-DefaultGroupName={#MyAppPublisher}\{#MyAppName}
+DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 LicenseFile=
 InfoBeforeFile=
@@ -57,3 +57,4 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} を起動する(&L)"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ReadMe.txt"; Description: "ReadMe を表示する(&R)"; Flags: postinstall shellexec skipifsilent unchecked
